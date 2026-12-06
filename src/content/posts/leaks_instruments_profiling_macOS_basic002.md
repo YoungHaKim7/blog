@@ -87,6 +87,31 @@ The Xcode **Memory Graph Debugger** (attach Xcode to the running process → Deb
 
 If you record a trace and paste what the top leak rows look like, I can help you map them back to the exact `Strong`/`Ref` lifetime bug in the code.
 
+# `Cargo.toml`
+
+- That line is the right first setting — leak tooling only needs symbol names + file:line, so `line-tables-only` is enough (full `debug = true` only adds variable/type info, useful for the debugger, not for `leaks`). Two more release-profile settings matter:
+
+```toml
+[profile.release]
+debug = "line-tables-only"   # function names + file:line for symbolication
+split-debuginfo = "packed"   # emit target/release/lighting.dSYM
+strip = "none"               # never strip the symbol table
+```
+
+- **`split-debuginfo = "packed"`** — on macOS the default is `unpacked`, which keeps debug info in the `.o` files under `target/release/deps/` and references them from the binary. Symbolication then only works while those exact paths still exist. `packed` runs `dsymutil` and produces a real `.dSYM` bundle next to the binary, which `leaks`, `atos`, and Instruments all find reliably — worth it if you copy the binary anywhere or clean between runs.
+- **`strip = "none"`** — the Cargo default is already `none`, but plenty of project templates set `strip = true` or `strip = "symbols"` for release. If that's on, even function names disappear from backtraces.
+
+Things you **don't** need to touch: `opt-level`, `lto`, `codegen-units`, `panic`. Leak detection is orthogonal to optimization — keep the real release configuration so you're testing the build you'll ship. (Only caveat: heavy inlining shortens stacks; if they get unreadable, temporarily drop to `opt-level = 1`, but don't diagnose leaks in a build you wouldn't ship.)
+
+The build settings only half the story — readable leak stacks need the malloc stack log **at launch time**, which is an env var, not a Cargo setting:
+
+```bash
+xctrace record --template Leaks --launch -- \
+  env MallocStackLogging=1 ./target/release/lighting
+```
+
+Without `MallocStackLogging=1`, Leaks still finds the leaked blocks but shows no creation backtraces, which makes the whole exercise pointless. Add `MallocStackLoggingNoCompact=1` too if you're running long sessions and want the full alloc/free history.
+
 # error fix
 
 - Two things went wrong: the authorization prompt got empty credentials (pressing Enter at both prompts = denied, hence `-60007`), and without that authorization xctrace can't attach to the process it launched. Don't fight the prompt — pre-authorize the machine once, exactly the way Xcode's first launch does:
