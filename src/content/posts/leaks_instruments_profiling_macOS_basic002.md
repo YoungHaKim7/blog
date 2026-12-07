@@ -13,6 +13,17 @@ lang: ''
 
 - Good focus — the **Leaks** template is the right tool for exactly the kind of bug your `shared`/`metal-cpp-rs` layer can produce (manual `objc_retain`/`objc_release` via `Strong<T>`). Here's the detailed process, plus the blind spots you need to know about before trusting its output.
 
+### Zero-cost quick alternative: the `leaks` CLI
+
+For a fast pass without Instruments:
+
+```fish
+env MallocStackLogging=1 leaks -atExit -- ./target/debug/lighting
+```
+
+(`env` because fish doesn't do `VAR=1 cmd` prefixes.) On exit it prints `0 leaks for 0 total leaked bytes` or a per-class list with allocation stacks. It's a good first check; Instruments adds the *timeline* — i.e., *when* the leak appears relative to startup.
+
+
 ## 1. What Leaks actually detects (and what it doesn't)
 
 Leaks periodically **pauses your process and does a reachability scan**: it walks from GC-like roots (thread stacks, registers, globals) through every allocated block. Anything allocated but *not reachable* from any root is a leak.
@@ -87,9 +98,11 @@ The Xcode **Memory Graph Debugger** (attach Xcode to the running process → Deb
 
 If you record a trace and paste what the top leak rows look like, I can help you map them back to the exact `Strong`/`Ref` lifetime bug in the code.
 
-# `Cargo.toml`
+# `.cargo/config.toml`
 
 - That line is the right first setting — leak tooling only needs symbol names + file:line, so `line-tables-only` is enough (full `debug = true` only adds variable/type info, useful for the debugger, not for `leaks`). Two more release-profile settings matter:
+- If you contribute to Xilem on Linux or macOS, we recommend using `split-debuginfo` in your `.cargo/config.toml` file to reduce the size of the target/ folder:
+  - https://github.com/linebender/xilem
 
 ```toml
 [profile.release]
